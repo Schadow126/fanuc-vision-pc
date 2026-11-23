@@ -105,7 +105,7 @@ La page web permet de :
 | `CORNER_MIN_DEG` | 35.0 | déviation minimale pour qu'un sommet soit un angle |
 | `LINE_TOL_PX` | 1.5 | tolérance d'alignement d'une ligne (px) |
 | `ARC_TOL_PX` | 2.0 | tolérance d'ajustement d'un arc ou cercle (px) |
-| `ARC_CHORD_MM` | 0.1 | corde max entre deux points d'un arc (mm) |
+| `ARC_CHORD_MM` | 0.3 | corde max entre deux points d'un arc (mm) |
 | `BW_MEDIAN_PX` | 3 | nettoyage des pixels isolés après le seuillage (0 = désactivé) |
 | `SQUELETTE_MAX_PX` | 6.0 | demi-épaisseur max d'une composante « dessin au trait » (0 = désactivé) |
 | `SQUELETTE_ELAGUE_PX` | 4.0 | épines supprimées du squelette (px) |

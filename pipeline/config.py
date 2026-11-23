@@ -47,7 +47,7 @@ MIN_TRAIT_PX = float(os.environ.get("MIN_TRAIT_PX", "8.0"))     # longueur mini 
 CORNER_MIN_DEG = float(os.environ.get("CORNER_MIN_DEG", "35.0"))  # deviation mini d'un angle
 LINE_TOL_PX = float(os.environ.get("LINE_TOL_PX", "1.5"))        # tolerance d'alignement (px)
 ARC_TOL_PX = float(os.environ.get("ARC_TOL_PX", "2.0"))          # tolerance arc / cercle (px)
-ARC_CHORD_MM = float(os.environ.get("ARC_CHORD_MM", "0.1"))     # corde max entre 2 points d'arc
+ARC_CHORD_MM = float(os.environ.get("ARC_CHORD_MM", "0.3"))     # corde max entre 2 points d'arc (0.1 = tres fin mais 2x plus de points)
 
 # Noir et blanc (code 1)
 BW_MEDIAN_PX = int(os.environ.get("BW_MEDIAN_PX", "3"))  # nettoyage des pixels isoles apres seuillage (0 = desactive)
