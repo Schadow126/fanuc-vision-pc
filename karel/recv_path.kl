@@ -4,10 +4,11 @@
 --
 -- OPTION A : l'option User Socket Messaging (R648) n'est pas
 -- installee sur ce controleur, il n'y a donc pas de socket KAREL.
--- Le PC depose le dessin dans un FICHIER ASCII (DESSIN.TXT) sur la
--- cle USB du controleur (peripherique UD1:), et ce programme le lit.
--- Si le fichier est depose par FTP, il arrive dans MD: : remplacer
--- UD1: par MD: dans l'instruction OPEN FILE ci-dessous.
+-- Le PC depose le dessin dans un FICHIER ASCII (DESSIN.TXT) par FTP
+-- sur le serveur du controleur : le fichier arrive dans MD: (memoire
+-- CMOS), et ce programme le lit. Alternative sans FTP : copier le
+-- fichier sur la cle USB du controleur (peripherique UD1:) et
+-- remplacer MD: par UD1: dans l'instruction OPEN FILE ci-dessous.
 --
 -- FICHIER DESSIN.TXT (cree par pipeline/step3_ascii.py, unites mm) :
 --   ligne 1                  : nombre de trajectoires (lots)
@@ -34,7 +35,7 @@
 -- PR[10] : MODELE (configuration du robot, UFRAME, UTOOL) : enseigne
 --          une fois pres du support, JAMAIS ecrase par ce programme.
 --
--- La cle USB doit etre branchee avant de lancer MAIN.
+-- DESSIN.TXT doit etre depose par FTP (dans MD:) avant de lancer MAIN.
 -- ============================================================
 
 PROGRAM recv_path
@@ -67,7 +68,7 @@ VAR
 BEGIN
   SET_INT_REG(REG_N, 0, status)          -- par defaut : rien a tracer
 
-  OPEN FILE file_var ('RO', 'UD1:DESSIN.TXT')
+  OPEN FILE file_var ('RO', 'MD:DESSIN.TXT')
   status = IO_STATUS(file_var)
   IF status = 0 THEN
     READ file_var(n_traj)
@@ -148,6 +149,6 @@ BEGIN
     ENDIF
     CLOSE FILE file_var
   ELSE
-    POST_ERR(status, 'UD1:DESSIN.TXT', 0, 1)
+    POST_ERR(status, 'MD:DESSIN.TXT', 0, 1)
   ENDIF
 END recv_path

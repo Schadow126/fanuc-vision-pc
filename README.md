@@ -3,14 +3,14 @@
 **Cellule de création de dessin** : le PC reçoit une image, en extrait les
 formes, et le robot FANUC (stylo dans la pince) **les dessine**. Les trajectoires
 partent vers le contrôleur R-30iB Mate (LR Mate 200iD/4S) par fichier
-`DESSIN.TXT` (clé USB `UD1:` ou FTP), lu par un programme KAREL ;
+`DESSIN.TXT` déposé par **FTP** (périphérique `MD:`), lu par un programme KAREL ;
 une caméra vérifie le dessin obtenu.
 
 ## Architecture
 
 | Équipement | Rôle |
 |---|---|
-| PC vision | dépôt de l'image, traitement, extraction des formes, génération de `DESSIN.TXT` (clé USB / FTP), page web |
+| PC vision | dépôt de l'image, traitement, extraction des formes, génération de `DESSIN.TXT` et dépôt FTP, page web |
 | R-30iB Mate | lit `DESSIN.TXT` par lot (KAREL `recv_path.kl`, sans option Socket Messaging), charge chaque trajectoire dans PR[74..100] (27 PR réservés au dessin) |
 | S7-1500 | lance le cycle (UOP/PNS sur PROFINET) et **autorise ou refuse l'envoi** des corrections (bit DB100.DBX0.0) |
 | Sony XC-56 | photo du dessin réalisé pour l'étape de vérification (analogique → frame grabber du PC) |
@@ -86,11 +86,11 @@ La page web permet de :
 |---|---|---|
 | `ROBOT_IP` | 192.168.0.20 | adresse IP du R-30iB Mate |
 | `ROBOT_PORT` | 59002 | port du tag SM serveur (inutilisé en transport par fichier) |
-| `TRANSPORT` | usb | transport du dessin : `usb` (copie sur la clé, `USB_PATH`) ou `ftp` (dépôt FTP sur le contrôleur) |
+| `TRANSPORT` | ftp | transport du dessin : `ftp` (dépôt sur le serveur FTP du contrôleur, le fichier arrive dans `MD:`) ou `usb` (copie sur la clé, `USB_PATH` ; le `.kl` doit alors lire `UD1:`) |
 | `EXPORT_DIR` | uploads | dossier local où `DESSIN.TXT` est généré |
 | `DESSIN_FILE` | DESSIN.TXT | nom du fichier du dessin |
 | `USB_PATH` | E:/ | lettre/dossier où la clé USB apparaît sur le PC |
-| `FTP_USER`, `FTP_PASS` | anonymous, (vide) | identifiants FTP du contrôleur |
+| `FTP_USER`, `FTP_PASS` | fanuc, fanuc | identifiants du compte FTP défini sur le contrôleur (Host Comm) |
 | `LOT_MAX_POINTS` | 27 | points max par lot = les 27 PR du dessin (PR[74..100]) ; une trajectoire plus longue est découpée en sous-lots |
 | `WEB_PORT` | 8000 | port du serveur web |
 | `SCALE_MM_PER_PX` | 0.2 | étalonnage px → mm (à affiner !) |
@@ -130,10 +130,12 @@ Côté PLC, ce bit peut piloter le démarrage d'un cycle de reprise via les UOP
 
 L'option **User Socket Messaging (R648) n'est pas installée** sur ce
 contrôleur : pas de socket KAREL. Le dessin transite par un fichier
-**`DESSIN.TXT`** que le PC dépose sur la **clé USB du contrôleur
-(périphérique `UD1:`)** — ou par FTP, le fichier arrive alors dans
-`MD:` (remplacer `UD1:` par `MD:` dans `karel/recv_path.kl`).
-**Aucune configuration Host Comm n'est nécessaire.**
+**`DESSIN.TXT`** que le PC dépose par **FTP** sur le serveur du
+contrôleur : le fichier est écrit dans le périphérique `MD:` et
+`karel/recv_path.kl` lit `MD:DESSIN.TXT`. Le compte FTP doit être
+défini sur le contrôleur (voir « Serveur FTP » ci-dessous) ;
+l'alternative clé USB reste possible avec `TRANSPORT=usb` en
+remplaçant `MD:` par `UD1:` dans le `.kl`.
 
 Avant chaque utilisation : **enseigner PR[10]** près du support avec le
 stylo — il sert de modèle (configuration du robot) pour tous les points
@@ -165,10 +167,9 @@ Programmes à charger sur le robot :
 Déroulement d'un cycle :
 
 1. PC : déposer l'image, étapes 1 et 2, puis « Envoyer » → `DESSIN.TXT`
-   est généré dans `EXPORT_DIR` et copié sur la clé USB (`USB_PATH`) ou
-   déposé par FTP (`TRANSPORT`) ;
-2. brancher la clé sur le **port USB du contrôleur** (`UD1:`) ;
-3. robot : lancer `MAIN` — chaque `CALL RECV_PATH` charge un lot, le TP
+   est généré dans `EXPORT_DIR` puis déposé par FTP dans `MD:` du
+   contrôleur (`TRANSPORT`) ;
+2. robot : lancer `MAIN` — chaque `CALL RECV_PATH` charge un lot, le TP
    le trace d'un seul trait ; le stylo se lève automatiquement entre les
    formes (les points de remontée à `Z_TRAVEL_MM` sont inclus dans
    chaque lot) ; `MAIN` s'arrête seul quand `DESSIN.TXT` est épuisé.
@@ -176,9 +177,20 @@ Déroulement d'un cycle :
 Si `MAIN` est arrêté en cours de dessin, le relancer reprend le dessin
 **depuis le début** (`R[5]` est remis à zéro au démarrage de `MAIN`).
 
-Clé USB : la formater via le contrôleur si nécessaire
-(MENU → FILE → F5 [UTIL] → FORMAT) ; clés de 32 Mo à 2 Go en FAT
-recommandées (cf. cours TPE-B n° 380, § 20.2).
+### Serveur FTP du contrôleur (mode `ftp`)
+
+1. MENU → SETUP → Host Comm, protocole **FTP**, F3 [DETAIL] : activer le
+   serveur et définir un compte (utilisateur / mot de passe — FANUC livre
+   souvent `fanuc`/`fanuc` par défaut) avec droits en lecture/écriture ;
+   selon la version du logiciel, ce réglage se fait en **Controlled
+   Start** → Host Comm (page 2 du menu de démarrage) ;
+2. renseigner les mêmes identifiants côté PC : `FTP_USER`, `FTP_PASS` ;
+3. vérifier sur le pendant que `DESSIN.TXT` apparaît bien dans `MD:`
+   après l'envoi (MENU → FILE → F5 [UTIL] → Set Device → Memory).
+
+Clé USB (alternative `usb`) : la formater via le contrôleur si
+nécessaire (MENU → FILE → F5 [UTIL] → FORMAT) ; clés de 32 Mo à 2 Go
+en FAT recommandées (cf. cours TPE-B n° 380, § 20.2).
 
 ## Page GitHub
 

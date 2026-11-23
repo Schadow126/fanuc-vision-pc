@@ -5,12 +5,12 @@ CODE 3 - Export du dessin vers le R-30iB Mate par FICHIER (option A).
 Le controleur n'a pas l'option User Socket Messaging (R648) : pas de
 socket KAREL. Le PC ecrit DESSIN.TXT puis le depose sur le controleur :
 
+  - TRANSPORT=ftp (defaut) : le fichier est depose par ftplib sur le
+    serveur FTP du controleur, dans le peripherique MD: (le
+    recv_path.kl lit MD:DESSIN.TXT) ;
   - TRANSPORT=usb : le fichier est copie sur une cle USB (USB_PATH),
     a brancher ensuite sur le port USB du controleur (peripherique
-    UD1:) ;
-  - TRANSPORT=ftp : le fichier est depose par FTP sur le controleur
-    (il arrive alors dans MD: ; remplacer UD1: par MD: dans le
-    recv_path.kl).
+    UD1: ; le recv_path.kl doit alors lire UD1:DESSIN.TXT).
 
 FORMAT DE DESSIN.TXT (ASCII, unites en mm, lignes separees par CR+LF) :
 
@@ -84,11 +84,17 @@ frame_for = dessin_txt  # compatibilite : ancien nom de la fonction
 
 
 def _depose_ftp(chemin):
-    """Depose le fichier par FTP sur le controleur (il arrive dans MD:)."""
+    """Depose le fichier par FTP sur le controleur, dans le MD:."""
     import ftplib
     ftp = ftplib.FTP(config.ROBOT_IP, timeout=config.SOCKET_TIMEOUT)
     try:
         ftp.login(config.FTP_USER, config.FTP_PASS)
+        for rep in ("md:", "MD:"):   # device MD: du controleur
+            try:
+                ftp.cwd(rep)
+                break
+            except ftplib.error_perm:
+                continue             # compte deja a la racine ? on tente tel quel
         with open(chemin, "rb") as f:
             ftp.storbinary("STOR " + config.DESSIN_FILE, f)
     finally:

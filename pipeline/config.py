@@ -10,16 +10,18 @@ SOCKET_TIMEOUT = float(os.environ.get("SOCKET_TIMEOUT", "5"))
 
 # Transport du dessin vers le robot (option A : pas de R648 User Socket
 # Messaging, donc pas de socket KAREL). Le PC ecrit DESSIN.TXT puis :
+#   "ftp" (defaut) : depot par FTP sur le serveur du controleur
+#           (compte a definir dans Host Comm) : le fichier arrive dans
+#           MD: et karel/recv_path.kl lit MD:DESSIN.TXT ;
 #   "usb" : copie vers USB_PATH, cle a brancher sur le port USB du
-#           controleur (peripherique UD1:) avant de lancer MAIN ;
-#   "ftp" : depot par FTP sur le controleur (fichier dans MD: ;
-#           remplacer UD1: par MD: dans karel/recv_path.kl).
-TRANSPORT = os.environ.get("TRANSPORT", "usb")
+#           controleur (peripherique UD1:) ; karel/recv_path.kl doit
+#           alors lire UD1:DESSIN.TXT.
+TRANSPORT = os.environ.get("TRANSPORT", "ftp")
 EXPORT_DIR = os.environ.get("EXPORT_DIR", "uploads")   # dossier local du fichier genere
 DESSIN_FILE = os.environ.get("DESSIN_FILE", "DESSIN.TXT")
 USB_PATH = os.environ.get("USB_PATH", "E:/")           # ou la cle USB apparait sur le PC
-FTP_USER = os.environ.get("FTP_USER", "anonymous")
-FTP_PASS = os.environ.get("FTP_PASS", "")
+FTP_USER = os.environ.get("FTP_USER", "fanuc")   # compte FTP defini sur le controleur
+FTP_PASS = os.environ.get("FTP_PASS", "fanuc")
 
 # Points max par lot = nombre de PR reserves au dessin sur le robot
 # (PR[74..100] : 27 PR, les autres etant utilises par la cellule).
