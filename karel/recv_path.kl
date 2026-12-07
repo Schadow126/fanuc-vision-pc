@@ -2,13 +2,20 @@
 -- recv_path.kl - Lecture d'un LOT du dessin dans DESSIN.TXT
 -- Robot : FANUC LR Mate 200iD/4S - Controleur R-30iB Mate
 --
--- OPTION A : l'option User Socket Messaging (R648) n'est pas
--- installee sur ce controleur, il n'y a donc pas de socket KAREL.
--- Le PC depose le dessin dans un FICHIER ASCII (DESSIN.TXT) par FTP
--- sur le serveur du controleur : le fichier arrive dans MD: (memoire
--- CMOS), et ce programme le lit. Alternative sans FTP : copier le
--- fichier sur la cle USB du controleur (peripherique UD1:) et
--- remplacer MD: par UD1: dans l'instruction OPEN FILE ci-dessous.
+-- ADAPTATION KTRANS V8.30 : l'instruction EXIT n'existe pas en
+-- KAREL ; les boucles sont ecrites en WHILE quittant des que
+-- status <> 0. Ne pas declarer %ENVIRONMENT PBCORE : core.ev est
+-- charge automatiquement (POST_ERR inclus) - la directive
+-- explicite provoque "program already exists. Name: PBCORE".
+--
+-- TRANSPORT RESEAU C1: (07.12.2026) : le fichier DESSIN.TXT est lu
+-- directement sur le PC vision via le tag client FTP C1: (PC =
+-- 192.168.1.10, serveur pyftpdlib lance par serveur_ftp_cellule.bat,
+-- Port#1 du robot 192.168.1.20 cable au switch de la cellule). Si le
+-- PC est injoignable (serveur arrete, cable debranche), le programme
+-- retombe automatiquement sur la cle USB du controleur (UD1:) et
+-- relit la derniere copie recuperee : le trace de secours reste
+-- possible sans PC.
 --
 -- FICHIER DESSIN.TXT (cree par pipeline/step3_ascii.py, unites mm) :
 --   ligne 1                  : nombre de trajectoires (lots)
@@ -26,23 +33,20 @@
 -- un appel manque ne desynchronise rien.
 --
 -- REGISTRES UTILISES : R[3], R[4], R[5] (ecrits ici) + R[1], R[2]
--- (boucle du TP). POINTS : PR[74] a PR[100] seulement (27 PR reserves
--- au dessin ; les autres PR de la cellule sont occupes : ne pas
--- changer PR_BASE sans mettre a jour le MAIN et LOT_MAX_POINTS cote
--- PC).
+-- (boucle du TP). POINTS : PR[74] a PR[100] seulement (27 PR
+-- reserves au dessin ; les autres PR de la cellule sont occupes :
+-- ne pas changer PR_BASE sans mettre a jour le MAIN et
+-- LOT_MAX_POINTS cote PC).
 --
 -- PR[9]  : point d approche du TP MAIN (J PR[9]).
 -- PR[10] : MODELE (configuration du robot, UFRAME, UTOOL) : enseigne
 --          une fois pres du support, JAMAIS ecrase par ce programme.
---
--- DESSIN.TXT doit etre depose par FTP (dans MD:) avant de lancer MAIN.
 -- ============================================================
 
 PROGRAM recv_path
 %NOLOCKGROUP
-%ENVIRONMENT fdev     -- OPEN FILE, READ, CLOSE FILE
+%ENVIRONMENT fdev     -- OPEN FILE, READ, CLOSE FILE, MOUNT_DEV
 %ENVIRONMENT REGOPE   -- GET/SET_POS_REG, GET/SET_INT_REG, GET_REG
-%ENVIRONMENT PBCORE   -- POST_ERR
 %INCLUDE klevccdf
 
 CONST
@@ -68,8 +72,18 @@ VAR
 BEGIN
   SET_INT_REG(REG_N, 0, status)          -- par defaut : rien a tracer
 
-  OPEN FILE file_var ('RO', 'MD:DESSIN.TXT')
+  -- 1) monter le tag FTP C1: (connexion a la demande vers le PC),
+  --    puis ouvrir DESSIN.TXT directement sur le PC
+  MOUNT_DEV('C1:', status)
+  OPEN FILE file_var ('RO', 'C1:DESSIN.TXT')
   status = IO_STATUS(file_var)
+
+  IF status <> 0 THEN
+    -- 2) PC injoignable : repli sur la cle USB (derniere copie)
+    OPEN FILE file_var ('RO', 'UD1:DESSIN.TXT')
+    status = IO_STATUS(file_var)
+  ENDIF
+
   IF status = 0 THEN
     READ file_var(n_traj)
     status = IO_STATUS(file_var)
@@ -80,20 +94,19 @@ BEGIN
           SET_INT_REG(REG_N, 0, status)  -- dessin termine
         ELSE
           -- 1) sauter les trajectoires deja tracees
-          FOR i = 1 TO faits DO
-            IF status <> 0 THEN
-              EXIT
-            ENDIF
+          --    (quitte des que status <> 0)
+          i = 1
+          WHILE (i <= faits) AND (status = 0) DO
             READ file_var(n_points)
             status = IO_STATUS(file_var)
-            FOR j = 1 TO n_points DO
-              IF status <> 0 THEN
-                EXIT
-              ENDIF
+            j = 1
+            WHILE (j <= n_points) AND (status = 0) DO
               READ file_var(rx, ry, rz, rw, rp, rr)
               status = IO_STATUS(file_var)
-            ENDFOR
-          ENDFOR
+              j = j + 1
+            ENDWHILE
+            i = i + 1
+          ENDWHILE
 
           -- 2) charger le lot suivant dans PR[74..]
           IF status = 0 THEN
@@ -106,10 +119,8 @@ BEGIN
               ELSE
                 pos_data = GET_POS_REG(MODEL_PR, status)
                 IF status = 0 THEN
-                  FOR j = 1 TO n_points DO
-                    IF status <> 0 THEN
-                      EXIT
-                    ENDIF
+                  j = 1
+                  WHILE (j <= n_points) AND (status = 0) DO
                     READ file_var(rx, ry, rz, rw, rp, rr)
                     status = IO_STATUS(file_var)
                     IF status = 0 THEN
@@ -121,7 +132,8 @@ BEGIN
                       pos_data.r = rr
                       SET_POS_REG(PR_BASE + j - 1, pos_data, status)
                     ENDIF
-                  ENDFOR
+                    j = j + 1
+                  ENDWHILE
                   IF status = 0 THEN
                     SET_INT_REG(REG_REST, n_traj - faits - 1, status)
                     SET_INT_REG(REG_FAITS, faits + 1, status)
@@ -149,6 +161,6 @@ BEGIN
     ENDIF
     CLOSE FILE file_var
   ELSE
-    POST_ERR(status, 'MD:DESSIN.TXT', 0, 1)
+    POST_ERR(status, 'C1:/UD1:DESSIN.TXT', 0, 1)
   ENDIF
 END recv_path

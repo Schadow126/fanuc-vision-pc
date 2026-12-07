@@ -3,23 +3,56 @@
 **Cellule de création de dessin** : le PC reçoit une image, en extrait les
 formes, et le robot FANUC (stylo dans la pince) **les dessine**. Les trajectoires
 partent vers le contrôleur R-30iB Mate (LR Mate 200iD/4S) par fichier
-`DESSIN.TXT` déposé par **FTP** (périphérique `MD:`), lu par un programme KAREL ;
-une caméra vérifie le dessin obtenu.
+`DESSIN.TXT` que le robot lit **directement sur le PC** via le tag client
+FTP `C1:` (serveur `serveur_ftp_cellule.bat`), avec repli automatique sur
+la clé USB (`UD1:`) ; une caméra vérifie le dessin obtenu.
 
 ## Architecture
 
 | Équipement | Rôle |
 |---|---|
-| PC vision | dépôt de l'image, traitement, extraction des formes, génération de `DESSIN.TXT` et dépôt FTP, page web |
-| R-30iB Mate | lit `DESSIN.TXT` par lot (KAREL `recv_path.kl`, sans option Socket Messaging), charge chaque trajectoire dans PR[74..100] (27 PR réservés au dessin) |
+| PC vision | dépôt de l'image, traitement, extraction des formes, génération de `DESSIN.TXT` servi par le serveur FTP intégré (`serveur_ftp_cellule.bat`), page web |
+| R-30iB Mate | lit `DESSIN.TXT` par lot (KAREL `recv_path.kl`, sans option Socket Messaging) **sur le PC** via le tag client FTP `C1:` (repli clé USB `UD1:`), charge chaque trajectoire dans PR[74..100] (27 PR réservés au dessin) |
 | S7-1500 | lance le cycle (UOP/PNS sur PROFINET) et **autorise ou refuse l'envoi** des corrections (bit DB100.DBX0.0) |
 | Sony XC-56 | photo du dessin réalisé pour l'étape de vérification (analogique → frame grabber du PC) |
+
+## Réseau de la cellule
+
+Deux liaisons cohabitent sur le switch de la cellule (plan TIA) :
+
+| Équipement | Adresse | Rôle |
+|---|---|---|
+| RFID RF180C | `192.168.0.1` | identification des pièces |
+| S7-1500 (CPU 1511-1 PN) | `192.168.0.10` | automate, autorise l'envoi |
+| Robot, port PROFINET | `192.168.0.20` | lien automate (TIA `r30ib-device`) |
+| PC vision | `192.168.0.50` | place officielle du PC dans la cellule |
+| HMI KTP700 | `192.168.0.100` | pupitre |
+| Caméra DCR248i | `192.168.0.120` | iRVision |
+| **Robot, Port#1** (carte principale) | **`192.168.1.20/24`** | **liaison FTP dessin** — à câbler au switch |
+| **PC vision** (2ᵉ IP, même carte) | **`192.168.1.10/24`** | cible du tag `C1:` |
+
+Mise en service du lien FTP dessin (une seule fois) :
+
+1. câbler le **Port#1 du contrôleur** (carte principale) sur le switch
+   de la cellule — pas celui de la carte PROFINET, déjà utilisé ;
+2. sur le PC, ajouter l'IP du lien sur la carte Ethernet reliée au
+   switch (PowerShell administrateur) :
+   `New-NetIPAddress -IPAddress 192.168.1.10 -PrefixLength 24 -InterfaceAlias "Ethernet 2"` ;
+3. au pendant (MENU → SETUP → Host Comm → F1 [TYPE] → TCP/IP) :
+   Port#1 = `192.168.1.20`, masque `255.255.255.0`, et l'entrée
+   d'hôtes `[PC] 192.168.1.10` ;
+4. créer le tag client `C1:` (Clients → C1 [DETAIL] : protocole
+   **FCTP**, Server IP/Hostname `192.168.1.10`, Username `fanuc`,
+   Password `fanuc`) ;
+5. tester : écran TCP/IP → ping sur la ligne `[PC] 192.168.1.10`
+   (« Ping 192.168.1.10 succeeded »), puis FILE → `C1:` → [DIR] :
+   `DESSIN.TXT` doit se lister.
 
 ## Pipeline en 4 étapes
 
 1. `pipeline/step1_bw.py` — noir & blanc : carte **« distance au blanc »** (255 − canal le plus clair : les couleurs claires — jaune, rouge — restent de l'encre, un passage en niveaux de gris les perdrait), flou gaussien, seuil d'Otsu, nettoyage médian (`BW_MEDIAN_PX`)
 2. `pipeline/step2_contours.py` — formes : `cv2.findContours` (formes claires ou sombres, détection automatique), reconnaissance des primitives — **angulaire** (lignes reliées par des angles), **ligne**, **arc**, **cercle** —, conversion px → mm, trajectoires fermées, et **traits intérieurs de l'image** (`INNER_TRAJECTORIES`) : les contours internes réellement dessinés à l'intérieur des formes sont extraits via la hiérarchie et tracés avec le moins de points possible — **jamais de remplissage généré** ; les **petits traits linéaires** (fins, d'aire quasi nulle) sont reconnus même sous `MIN_AREA_PX` et réduits à leur axe en **2 points** (`TRAIT_MAX_W_PX`, `MIN_TRAIT_PX`) ; arcs et cercles sont interpolés en points (`ARC_CHORD_MM`) car le TP ne trace que des lignes ; **dessins au trait** (`SQUELETTE_MAX_PX`) : les composantes fines (cercles entrelacés avec leurs rayons, lettres…) sont amincies en **squelette** (Guo-Hall), leurs traits suivis sur leur **axe médian** puis fusionnés — deux rayons opposés d'une même droite donnent **une seule ligne à 2 points**, les arcs d'un même cercle se recollent en **un cercle complet**
-3. `pipeline/step3_ascii.py` — **`DESSIN.TXT`** pour le R-30iB Mate (transport par fichier, l'option User Socket Messaging R648 n'étant pas installée) : une trajectoire par **lot autonome** — un point d'approche à `Z_TRAVEL_MM` (**feutre levé**), les points de trace, un point de remontée à `Z_TRAVEL_MM` — chaque lot tenant dans les 27 PR du dessin (`LOT_MAX_POINTS`), une trajectoire plus longue étant **découpée en sous-lots** au point de raccord répété (le stylo se repose exactement sur le trace, sans trou) — puis dépôt selon `TRANSPORT` : `usb` (copie sur la clé USB à brancher sur le port du contrôleur, périphérique `UD1:`) ou `ftp` (dépôt sur le serveur FTP du contrôleur)
+3. `pipeline/step3_ascii.py` — **`DESSIN.TXT`** pour le R-30iB Mate (transport par fichier, l'option User Socket Messaging R648 n'étant pas installée) : une trajectoire par **lot autonome** — un point d'approche à `Z_TRAVEL_MM` (**feutre levé**), les points de trace, un point de remontée à `Z_TRAVEL_MM` — chaque lot tenant dans les 27 PR du dessin (`LOT_MAX_POINTS`), une trajectoire plus longue étant **découpée en sous-lots** au point de raccord répété (le stylo se repose exactement sur le trace, sans trou) — puis dépôt selon `TRANSPORT` : `local` (le fichier reste dans `EXPORT_DIR`, servi par `serveur_ftp_cellule.bat` : le robot le lit via `C1:`), `usb` (copie sur la clé USB à brancher sur le port du contrôleur, périphérique `UD1:`) ou `ftp` (dépôt sur le serveur FTP du contrôleur — non fonctionnel sur ce contrôleur, cf. « Réseau de la cellule »)
 4. `pipeline/step4_verify.py` — photo de la caméra XC-56, comparaison avec l'image de référence ; si le taux d'erreur ≥ 10 %, le dessin est recalculé **et renvoyé au robot seulement si la S7-1500 l'autorise** (`pipeline/plc.py`, snap7)
 
 ## Installation
@@ -45,11 +78,17 @@ source .venv/bin/activate && python app.py
 
 ## Démarrage
 
+1. **`serveur_ftp_cellule.bat`** — clic droit → **Exécuter en tant
+   qu'administrateur** : installe pyftpdlib, crée les règles pare-feu
+   (port 21, passifs 50000-50100, ping) et sert `uploads/` en lecture
+   seule (compte `fanuc`/`fanuc`) — **laisser la fenêtre ouverte** ;
+2. serveur web :
+
 ```bash
 ROBOT_IP=192.168.0.20 PLC_IP=192.168.0.10 python app.py
 ```
 
-Puis ouvrir `http://localhost:8000/` dans un navigateur.
+3. ouvrir `http://localhost:8000/` dans un navigateur.
 
 ## Visual Studio Code
 
@@ -86,11 +125,11 @@ La page web permet de :
 |---|---|---|
 | `ROBOT_IP` | 192.168.0.20 | adresse IP du R-30iB Mate |
 | `ROBOT_PORT` | 59002 | port du tag SM serveur (inutilisé en transport par fichier) |
-| `TRANSPORT` | ftp | transport du dessin : `ftp` (dépôt sur le serveur FTP du contrôleur, le fichier arrive dans `MD:`) ou `usb` (copie sur la clé, `USB_PATH` ; le `.kl` doit alors lire `UD1:`) |
+| `TRANSPORT` | local | transport du dessin : `local` (`DESSIN.TXT` reste dans `EXPORT_DIR`, servi par `serveur_ftp_cellule.bat` — le robot le lit via `C1:`), `usb` (copie sur la clé, `USB_PATH` ; le `.kl` lit alors `UD1:` en repli) ou `ftp` (dépôt vers le contrôleur, `MD:` — **ne fonctionne pas sur ce contrôleur**, cf. « Réseau de la cellule ») |
 | `EXPORT_DIR` | uploads | dossier local où `DESSIN.TXT` est généré |
 | `DESSIN_FILE` | DESSIN.TXT | nom du fichier du dessin |
 | `USB_PATH` | E:/ | lettre/dossier où la clé USB apparaît sur le PC |
-| `FTP_USER`, `FTP_PASS` | fanuc, fanuc | identifiants du compte FTP défini sur le contrôleur (Host Comm) |
+| `FTP_USER`, `FTP_PASS` | fanuc, fanuc | identifiants du compte FTP (mode `ftp` uniquement) |
 | `LOT_MAX_POINTS` | 27 | points max par lot = les 27 PR du dessin (PR[74..100]) ; une trajectoire plus longue est découpée en sous-lots |
 | `WEB_PORT` | 8000 | port du serveur web |
 | `SCALE_MM_PER_PX` | 0.2 | étalonnage px → mm (à affiner !) |
@@ -130,12 +169,14 @@ Côté PLC, ce bit peut piloter le démarrage d'un cycle de reprise via les UOP
 
 L'option **User Socket Messaging (R648) n'est pas installée** sur ce
 contrôleur : pas de socket KAREL. Le dessin transite par un fichier
-**`DESSIN.TXT`** que le PC dépose par **FTP** sur le serveur du
-contrôleur : le fichier est écrit dans le périphérique `MD:` et
-`karel/recv_path.kl` lit `MD:DESSIN.TXT`. Le compte FTP doit être
-défini sur le contrôleur (voir « Serveur FTP » ci-dessous) ;
-l'alternative clé USB reste possible avec `TRANSPORT=usb` en
-remplaçant `MD:` par `UD1:` dans le `.kl`.
+**`DESSIN.TXT`** que le robot lit **directement sur le PC** via le tag
+client FTP `C1:` (serveur `serveur_ftp_cellule.bat`, configuration
+dans « Réseau de la cellule ») : `karel/recv_path.kl` lit
+`C1:DESSIN.TXT` avec **repli automatique sur `UD1:DESSIN.TXT`**
+(clé USB) si le PC est injoignable — le tracé de secours reste
+possible sans PC. L'ancien mode `ftp` (dépôt du PC dans `MD:`) ne
+fonctionne pas sur ce contrôleur : son serveur FTP intégré refuse
+tout login (`530`).
 
 Avant chaque utilisation : **enseigner PR[10]** près du support avec le
 stylo — il sert de modèle (configuration du robot) pour tous les points
@@ -153,9 +194,9 @@ Programmes à charger sur le robot :
   de points dans `R[3]`, les restantes dans `R[4]`, et incrémente `R[5]`
   (`SET_INT_REG`). Garde-fou `MAX_POINTS` = 27 (= `LOT_MAX_POINTS` côté PC) : un lot trop
   grand arrête le dessin avec un message au pendant ; côté PC, les
-  trajectoires longues sont découpées en sous-lots automatiquement. Compiler en `recv_path.pc`
-  (ktrans / RoboGuide), puis charger le `.pc` sur le contrôleur
-  (menu FILES, ou FTP en mode binaire).
+  trajectoires longues sont découpées en sous-lots automatiquement. Compiler en
+  `recv_path.pc` (ktrans / RoboGuide — voir « Compilation ktrans » ci-dessous),
+  puis charger le `.pc` sur le contrôleur par la clé USB (FILE → UD1: → LOAD).
 - `karel/MAIN.ls` — programme TP de dessin : `R[4]=0`, `R[5]=0`,
   approche `J PR[9]`, puis boucle `LBL[10]` : `CALL RECV_PATH` ;
   si `R[3]=0` le dessin est terminé ; sinon `FOR R[1]=1 TO R[3]` avec
@@ -167,8 +208,8 @@ Programmes à charger sur le robot :
 Déroulement d'un cycle :
 
 1. PC : déposer l'image, étapes 1 et 2, puis « Envoyer » → `DESSIN.TXT`
-   est généré dans `EXPORT_DIR` puis déposé par FTP dans `MD:` du
-   contrôleur (`TRANSPORT`) ;
+   est généré dans `EXPORT_DIR` (`uploads/`, servi par
+   `serveur_ftp_cellule.bat` — `TRANSPORT=local`) ;
 2. robot : lancer `MAIN` — chaque `CALL RECV_PATH` charge un lot, le TP
    le trace d'un seul trait ; le stylo se lève automatiquement entre les
    formes (les points de remontée à `Z_TRAVEL_MM` sont inclus dans
@@ -177,16 +218,31 @@ Déroulement d'un cycle :
 Si `MAIN` est arrêté en cours de dessin, le relancer reprend le dessin
 **depuis le début** (`R[5]` est remis à zéro au démarrage de `MAIN`).
 
-### Serveur FTP du contrôleur (mode `ftp`)
+### Serveur FTP du PC et tag `C1:` (mode `local`)
 
-1. MENU → SETUP → Host Comm, protocole **FTP**, F3 [DETAIL] : activer le
-   serveur et définir un compte (utilisateur / mot de passe — FANUC livre
-   souvent `fanuc`/`fanuc` par défaut) avec droits en lecture/écriture ;
-   selon la version du logiciel, ce réglage se fait en **Controlled
-   Start** → Host Comm (page 2 du menu de démarrage) ;
-2. renseigner les mêmes identifiants côté PC : `FTP_USER`, `FTP_PASS` ;
-3. vérifier sur le pendant que `DESSIN.TXT` apparaît bien dans `MD:`
-   après l'envoi (MENU → FILE → F5 [UTIL] → Set Device → Memory).
+1. **`serveur_ftp_cellule.bat`** : clic droit → **Exécuter en tant
+   qu'administrateur** — il installe pyftpdlib, crée les règles
+   pare-feu (port 21, passifs 50000-50100, ping ICMP) et sert
+   `uploads/` en lecture seule (`fanuc`/`fanuc`). **Laisser la
+   fenêtre ouverte** tant que le robot doit lire le dessin ;
+2. configurer le tag client `C1:` au pendant (MENU → SETUP → Host
+   Comm → F1 [TYPE] → Clients → C1 [DETAIL] : protocole **FCTP**,
+   Server IP/Hostname `192.168.1.10`, Username `fanuc`, Password
+   `fanuc`) et le réseau du robot (voir « Réseau de la cellule ») ;
+3. tests : depuis le PC, `curl.exe ftp://192.168.1.10/ -u "fanuc:fanuc"`
+   doit lister `DESSIN.TXT` ; au pendant, MENU → FILE → device `C1:` →
+   `* (all files)` → [DIR] doit afficher `DESSIN.TXT`.
+
+### Compilation ktrans (V8.30)
+
+- **pas de `%ENVIRONMENT PBCORE`** : `core.ev` (chargé automatiquement,
+  nom interne PBCORE) fournit déjà `POST_ERR` — la directive explicite
+  échoue avec « program already exists. Name: PBCORE » ;
+- **`EXIT` n'existe pas en KAREL** : les boucles sont écrites en `WHILE`
+  quittant dès que `status <> 0` ;
+- sortie `recv_path.pc` **nommée d'après le fichier source** ; le seul
+  warning (« Argument will be passed by value. Id: POS_DATA ») est
+  bénin ; charger le `.pc` par la clé USB (FILE → UD1: → LOAD).
 
 Clé USB (alternative `usb`) : la formater via le contrôleur si
 nécessaire (MENU → FILE → F5 [UTIL] → FORMAT) ; clés de 32 Mo à 2 Go

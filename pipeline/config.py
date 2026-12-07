@@ -10,13 +10,16 @@ SOCKET_TIMEOUT = float(os.environ.get("SOCKET_TIMEOUT", "5"))
 
 # Transport du dessin vers le robot (option A : pas de R648 User Socket
 # Messaging, donc pas de socket KAREL). Le PC ecrit DESSIN.TXT puis :
-#   "ftp" (defaut) : depot par FTP sur le serveur du controleur
-#           (compte a definir dans Host Comm) : le fichier arrive dans
-#           MD: et karel/recv_path.kl lit MD:DESSIN.TXT ;
+#   "local" (defaut) : le fichier reste dans EXPORT_DIR et est servi
+#           par serveur_ftp_cellule.bat (lecture seule) : le robot vient
+#           le lire par le tag client FTP C1: (karel/recv_path.kl lit
+#           C1:DESSIN.TXT, avec repli UD1:) ;
 #   "usb" : copie vers USB_PATH, cle a brancher sur le port USB du
-#           controleur (peripherique UD1:) ; karel/recv_path.kl doit
-#           alors lire UD1:DESSIN.TXT.
-TRANSPORT = os.environ.get("TRANSPORT", "ftp")
+#           controleur (peripherique UD1:) ;
+#   "ftp" : depot par FTP sur le serveur du controleur (MD:) - ne
+#           fonctionne PAS sur ce controleur (login refuse : 530),
+#           garde pour reference.
+TRANSPORT = os.environ.get("TRANSPORT", "local")
 EXPORT_DIR = os.environ.get("EXPORT_DIR", "uploads")   # dossier local du fichier genere
 DESSIN_FILE = os.environ.get("DESSIN_FILE", "DESSIN.TXT")
 USB_PATH = os.environ.get("USB_PATH", "E:/")           # ou la cle USB apparait sur le PC
