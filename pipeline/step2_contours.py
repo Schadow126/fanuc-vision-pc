@@ -34,6 +34,7 @@ Les coordonnees sont en mm ; une trajectoire fermee se termine par une
 copie de son premier point.
 """
 import cv2
+import math
 import numpy as np
 
 import config
@@ -86,7 +87,8 @@ def _arc_points(cx, cy, r, a0, a1, chord_mm=None):
     chord = chord_mm if chord_mm is not None else config.ARC_CHORD_MM
     chord_px = max(chord / config.SCALE_MM_PER_PX, 0.5)
     step = 2.0 * np.arccos(np.clip(1.0 - chord_px / r_px, -1.0, 1.0))
-    step = float(np.clip(step, np.radians(2.0), np.radians(30.0)))
+    step = float(np.clip(step, np.radians(2.0),
+                         np.radians(config.ARC_MAX_STEP_DEG)))
     count = max(int(np.ceil(abs(a1 - a0) / step)) + 1, 2)
     t_list = np.linspace(a0, a1, count)
     return np.column_stack([cx + r_px * np.cos(t_list), cy + r_px * np.sin(t_list)])
@@ -168,7 +170,7 @@ def _segment_primitive(seg, chord_mm=None):
                 return ("arc", _arc_points(cx, cy, r,
                                           float(angles[0]), float(angles[-1]), chord_mm))
     libre = cv2.approxPolyDP(seg.reshape(-1, 1, 2).astype(np.float32),
-                             max(config.ARC_TOL_PX, 1.0), False)
+                             max(config.FREE_TOL_PX, 0.5), False)
     return ("angulaire", np.asarray(libre.reshape(-1, 2), np.float64))
 
 
@@ -231,7 +233,7 @@ def _primitives(pts, chord_mm=None):
     if greedy:
         return greedy
     libre = cv2.approxPolyDP(pts.reshape(-1, 1, 2).astype(np.float32),
-                             max(config.ARC_TOL_PX, 1.0), True)
+                             max(config.FREE_TOL_PX, 0.5), True)
     libre = np.asarray(libre.reshape(-1, 2), np.float64)
     return [("angulaire", libre)] if len(libre) >= 3 else []
 
@@ -270,14 +272,108 @@ def _assemble(primitives):
     return label, outline
 
 
+def _ecart(a, b, p):
+    """Ecart (mm) du point p a la droite passant par a et b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    lg = math.hypot(dx, dy)
+    if lg < 1e-9:
+        return math.hypot(p[0] - a[0], p[1] - a[1])
+    return abs(dx * (a[1] - p[1]) - dy * (a[0] - p[0])) / lg
+
+
+def _suites_lignes(xy, tol):
+    """Suites de points alignes a `tol` mm pres -> segment 2 points.
+
+    Fusion gloutonne : depuis chaque point garde, on saute au point le
+    plus loin tel que tous les points sautes restent dans la tolerance
+    de la droite. Tolere des lignes brisees (crochets de pointe) sans
+    jamais couper une courbe : la tolerance reste sous la fleche des
+    arcs (ARC_CHORD_MM), donc les cercles ne perdent aucun point.
+    """
+    out = [xy[0]]
+    i = 0
+    while i < len(xy) - 1:
+        best = i + 1
+        for j in range(i + 2, len(xy)):
+            if max(_ecart(xy[i], xy[j], q) for q in xy[i + 1:j]) <= tol:
+                best = j
+        out.append(xy[best])
+        i = best
+    return out
+
+
+def _douglas_peucker(xy, tol):
+    """Simplification Douglas-Peucker : garde toujours premier et dernier."""
+    n = len(xy)
+    if n < 3:
+        return xy
+    keep = [False] * n
+    keep[0] = keep[-1] = True
+    pile = [(0, n - 1)]
+    while pile:
+        i0, i1 = pile.pop()
+        if i1 - i0 < 2:
+            continue
+        k, worst = None, tol
+        for i in range(i0 + 1, i1):
+            d = _ecart(xy[i0], xy[i1], xy[i])
+            if d > worst:
+                worst, k = d, i
+        if k is not None:
+            keep[k] = True
+            pile.append((i0, k))
+            pile.append((k, i1))
+    return [p for p, k in zip(xy, keep) if k]
+
+
+def _nettoie(points):
+    """Nettoyage final d'une trajectoire (coordonnees mm, tous types).
+
+    1) MIN_SEG_MM : un point plus proche du precedent est supprime
+    2) LINE_TOL_MM : les suites alignees deviennent des segments 2 points
+    3) SIMPLIFY_TOL_MM : Douglas-Peucker final
+    Premier et dernier points (fermeture de boucle) toujours conserves.
+    Moins de points pour la MEME precision dessinee : le feutre (~1 mm)
+    ne voit pas une deviation de 0.25 mm.
+    """
+    if config.SIMPLIFY_TOL_MM <= 0.0 or len(points) < 3:
+        return points
+    xy = [(float(p["x"]), float(p["y"])) for p in points]
+    n = len(xy)
+    # 1) points trop proches du precedent garde (le dernier reste : fermeture)
+    garde = [xy[0]]
+    for i in range(1, n - 1):
+        if math.hypot(xy[i][0] - garde[-1][0],
+                      xy[i][1] - garde[-1][1]) >= config.MIN_SEG_MM:
+            garde.append(xy[i])
+    garde.append(xy[-1])
+    # 2) + 3) fusions, seulement s'il reste des points a comparer
+    if len(garde) > 2:
+        garde = _suites_lignes(garde, config.LINE_TOL_MM)
+    if len(garde) > 2:
+        garde = _douglas_peucker(garde, config.SIMPLIFY_TOL_MM)
+    # retrouve les dictionnaires d'origine via leurs coordonnees
+    table = {}
+    for p in points:
+        table.setdefault((float(p["x"]), float(p["y"])), p)
+    return [table.get(c, points[0]) for c in garde]
+
+
 def _to_traj(label, pts_px):
-    """Points en pixels -> trajectoire en mm (dictionnaire)."""
-    points = [{"x": round(float(x) * config.SCALE_MM_PER_PX, 2),
-               "y": round(float(y) * config.SCALE_MM_PER_PX, 2),
+    """Points en pixels -> trajectoire en mm (dictionnaire).
+
+    L offset (OFFSET_X_MM / OFFSET_Y_MM du config) place l origine du
+    dessin sur le coin origine de la feuille dans l UFRAME actif : sans
+    lui, le dessin partirait de (0, 0) du repere, hors de la feuille.
+    """
+    points = [{"x": round(float(x) * config.SCALE_MM_PER_PX
+                          + config.OFFSET_X_MM, 2),
+               "y": round(float(y) * config.SCALE_MM_PER_PX
+                          + config.OFFSET_Y_MM, 2),
                "z": config.Z_MM, "w": config.W_DEG,
                "p": config.P_DEG, "r": config.R_DEG}
               for x, y in np.asarray(pts_px, np.float64)]
-    return {"type": label, "points": points}
+    return {"type": label, "points": _nettoie(points)}
 
 
 def _ajoute_contour(trajs, contour):
@@ -691,11 +787,89 @@ def _trajectoires_squelette(masque):
     return trajs
 
 
+def _est_squeletisable(dist, masque):
+    """Vrai si la composante est un DESSIN AU TRAIT (mode squelette).
+
+    Regle 1 (historique) : toute l encre est fine, demi-epaisseur max
+    <= SQUELETTE_MAX_PX.
+
+    Regle 2 (SQUELETTE_MIN_PART_PCT > 0) : accepte aussi une composante
+    dont cette part d encre au moins est fine. Cas typique : un reseau
+    de traits fins (grille) RELIE a une forme epaisse (carre central) :
+    l epaisseur max reste grande, mais l encre est majoritairement fine.
+    Le mode squelette trace l AXE des traits, beaucoup plus compact :
+    une ligne par trait de grille au lieu d une trajectoire fermee par
+    cellule.
+    """
+    if float(dist.max()) <= config.SQUELETTE_MAX_PX:
+        return True
+    if config.SQUELETTE_MIN_PART_PCT <= 0.0:
+        return False
+    encre = dist[masque]
+    if encre.size == 0:
+        return False
+    fines = float(np.count_nonzero(encre <= config.SQUELETTE_MAX_PX))
+    return 100.0 * fines / float(encre.size) >= config.SQUELETTE_MIN_PART_PCT
+
+
+def _ordonnance(trajs):
+    """Reordonne les trajectoires pour reduire le stylo leve (TRAJ_NEAREST).
+
+    Au robot, chaque trajectoire commence par un deplacement stylo leve
+    depuis la fin de la precedente : l ordre d extraction (balayage de
+    l image) fait traverser la feuille dans tous les sens. Ici, glouton :
+    depuis la position courante, on prend la trajectoire dont une
+    extremite est la plus proche. Une forme OUVERTE peut etre retournee
+    (depart <-> arrivee), un contour FERME (cercle, boucle) demarre au
+    point le plus proche. Le dessin est identique : seul l ordre et le
+    sens de tracage changent.
+    """
+    if len(trajs) < 2:
+        return trajs
+    restants = list(range(len(trajs)))
+    ordre = [0]
+    restants.remove(0)
+    p = trajs[0]["points"][-1]
+    cur = (float(p["x"]), float(p["y"]))
+    while restants:
+        best, best_c, rev = None, 1.0e9, False
+        for i in restants:
+            pts = trajs[i]["points"]
+            deb = pts[0]
+            fin = pts[-1]
+            c = math.hypot(cur[0] - float(deb["x"]), cur[1] - float(deb["y"]))
+            if c < best_c:
+                best, best_c, rev = i, c, False
+            c = math.hypot(cur[0] - float(fin["x"]), cur[1] - float(fin["y"]))
+            if c < best_c:
+                best, best_c, rev = i, c, True
+        pts = trajs[best]["points"]
+        if rev:
+            pts = pts[::-1]
+        if len(pts) >= 3 and pts[0] == pts[-1]:
+            # contour ferme : demarrer au point le plus proche de cur
+            k = 0
+            dmin = 1.0e9
+            for j in range(len(pts) - 1):
+                dj = math.hypot(cur[0] - float(pts[j]["x"]),
+                               cur[1] - float(pts[j]["y"]))
+                if dj < dmin:
+                    dmin, k = dj, j
+            pts = pts[k:-1] + pts[:k] + [pts[k]]
+        trajs[best]["points"] = pts
+        ordre.append(best)
+        restants.remove(best)
+        p = pts[-1]
+        cur = (float(p["x"]), float(p["y"]))
+    return [trajs[i] for i in ordre]
+
+
 def extract(bw):
     """Image binaire -> trajectoires [{"type": ..., "points": [...]}, ...] (mm).
 
     Les composantes FINES (dessin au trait : demi-epaisseur <=
-    SQUELETTE_MAX_PX, ex. cercles entrelaces et leurs rayons) passent par le
+    SQUELETTE_MAX_PX, ou part d encre fine >= SQUELETTE_MIN_PART_PX,
+    ex. cercles entrelaces et leurs rayons) passent par le
     mode SQUELETTE : leurs traits sont suivis sur leur axe median et
     reduits aux primitives minimales. Les composantes EPAISSES gardent la
     logique des contours : forme, puis traits interieurs reellement
@@ -713,14 +887,14 @@ def extract(bw):
                 continue
             dist = cv2.distanceTransform(masque.astype(np.uint8),
                                          cv2.DIST_L2, 3)
-            if float(dist.max()) <= config.SQUELETTE_MAX_PX:
+            if _est_squeletisable(dist, masque):
                 trajs.extend(_trajectoires_squelette(masque))
                 etiquetes.add(int(lab))
 
     contours, hierarchy = cv2.findContours(formes, cv2.RETR_CCOMP,
                                            cv2.CHAIN_APPROX_SIMPLE)
     if hierarchy is None or not len(contours):
-        return trajs
+        return _ordonnance(trajs) if config.TRAJ_NEAREST else trajs
     hier = hierarchy[0]
     for i, c in enumerate(contours):
         if hier[i][3] != -1:
@@ -744,7 +918,7 @@ def extract(bw):
                 elif cv2.contourArea(trou) >= config.MIN_AREA_PX:
                     _ajoute_contour(trajs, trou)   # trait interieur de l'image
             j = hier[j][0]                          # trait interieur suivant
-    return trajs
+    return _ordonnance(trajs) if config.TRAJ_NEAREST else trajs
 
 
 # couleurs de l'apercu (BGR)
@@ -757,8 +931,10 @@ def overlay(bw, trajs):
     """Dessine les trajectoires sur l'image (pour la page web)."""
     vis = cv2.cvtColor(bw, cv2.COLOR_GRAY2BGR)
     for traj in trajs:
-        pts = np.array([[int(p["x"] / config.SCALE_MM_PER_PX),
-                         int(p["y"] / config.SCALE_MM_PER_PX)]
+        pts = np.array([[int((p["x"] - config.OFFSET_X_MM)
+                             / config.SCALE_MM_PER_PX),
+                         int((p["y"] - config.OFFSET_Y_MM)
+                             / config.SCALE_MM_PER_PX)]
                         for p in traj["points"]], np.int32)
         if len(pts) < 2:
             continue

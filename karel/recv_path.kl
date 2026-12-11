@@ -18,22 +18,27 @@
 -- possible sans PC.
 --
 -- FICHIER DESSIN.TXT (cree par pipeline/step3_ascii.py, unites mm) :
---   ligne 1                  : nombre de trajectoires (lots)
---   pour chaque trajectoire :
+--   ligne 1                  : nombre de lots
+--   pour chaque lot :
 --       1 ligne              : nombre de points du lot
 --       n lignes             : "X Y Z W P R"
+--   Depuis le 11.12.2026 un lot peut contenir PLUSIEURS formes : le
+--   stylo se leve tout seul aux points a Z_TRAVEL_MM. Le protocole
+--   (entete + compte + points) est INCHANGE : le .pc deja charge sur
+--   le controleur lit les lots tels quels, pas de recompilation.
 --
 -- APPEL : le TP MAIN appelle RECV_PATH une fois par LOT. A chaque
 -- appel :
---   - les lots deja traces (compteur R[5]) sont sautes ;
+--   - les lots deja traces (compteur R[28]) sont sautes ;
 --   - le lot suivant est charge dans PR[74..] (n points) ;
---   - R[3] = n (0 si le dessin est termine) ;
---   - R[4] = trajectoires restantes ; R[5] = R[5] + 1.
+--   - R[26] = n (0 si le dessin est termine) ;
+--   - R[27] = trajectoires restantes ; R[28] = R[28] + 1.
 -- Le fichier est relu a chaque appel : le programme est sans etat,
 -- un appel manque ne desynchronise rien.
 --
--- REGISTRES UTILISES : R[3], R[4], R[5] (ecrits ici) + R[1], R[2]
--- (boucle du TP). POINTS : PR[74] a PR[100] seulement (27 PR
+-- REGISTRES UTILISES : R[26], R[27], R[28] (ecrits ici) + R[24], R[25]
+-- (boucle du TP). Regles du dessin deplacees en R[24..28] le 07.12.2026.
+-- POINTS : PR[74] a PR[100] seulement (27 PR
 -- reserves au dessin ; les autres PR de la cellule sont occupes :
 -- ne pas changer PR_BASE sans mettre a jour le MAIN et
 -- LOT_MAX_POINTS cote PC).
@@ -52,9 +57,9 @@ PROGRAM recv_path
 CONST
   PR_BASE    = 74     -- premier PR des points du lot (27 PR : 74..100)
   MODEL_PR   = 10     -- PR modele (enseigne, jamais ecrase)
-  REG_N      = 3      -- R[3] : nombre de points du lot (lu par le TP)
-  REG_REST   = 4      -- R[4] : trajectoires restantes
-  REG_FAITS  = 5      -- R[5] : trajectoires deja tracees
+  REG_N      = 26     -- R[26] : nombre de points du lot (lu par le TP)
+  REG_REST   = 27     -- R[27] : trajectoires restantes
+  REG_FAITS  = 28     -- R[28] : trajectoires deja tracees
   MAX_POINTS = 27     -- garde-fou : = LOT_MAX_POINTS cote PC
 
 VAR
@@ -98,7 +103,8 @@ BEGIN
           i = 1
           WHILE (i <= faits) AND (status = 0) DO
             READ file_var(n_points)
-            status = IO_STATUS(file_var)
+            status = IO_ST
+ATUS(file_var)
             j = 1
             WHILE (j <= n_points) AND (status = 0) DO
               READ file_var(rx, ry, rz, rw, rp, rr)
@@ -151,10 +157,11 @@ BEGIN
             ENDIF
           ELSE
             POST_ERR(status, 'DESSIN.TXT', 0, 1)
-          ENDIF
+      
+    ENDIF
         ENDIF
       ELSE
-        POST_ERR(status, 'R[5]', 0, 1)
+        POST_ERR(status, 'R[28]', 0, 1)
       ENDIF
     ELSE
       POST_ERR(status, 'DESSIN.TXT', 0, 1)

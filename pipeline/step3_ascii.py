@@ -18,20 +18,23 @@ socket KAREL. Le PC ecrit DESSIN.TXT puis le depose sur le controleur :
 
 FORMAT DE DESSIN.TXT (ASCII, unites en mm, lignes separees par CR+LF) :
 
-    ligne 1                  : nombre de trajectoires (lots)
-    pour chaque trajectoire :
+    ligne 1                  : nombre de lots
+    pour chaque lot :
         1 ligne              : nombre de points du lot
         n lignes             : "X Y Z W P R"
 
-Chaque lot est AUTONOME : un point AU-DESSUS du premier point de trace
-(Z_TRAVEL_MM, stylo leve), les points de trace, puis un point de
-remontee a Z_TRAVEL_MM. Un lot tient dans LOT_MAX_POINTS points (= les
-PR reserves au dessin sur le robot, PR[74..100]) ; une trajectoire plus
-longue est DECOUPEE en lots dont le premier point REPETE le dernier
-point du lot precedent : le stylo se re-pose exactement sur le trace,
-sans aucun trou. Le programme TP (karel/MAIN) charge un lot par CALL
-RECV_PATH et le trace d'une seule trajectoire continue : le stylo se
-leve tout seul entre deux formes.
+Chaque FORME est autonome : un point AU-DESSUS de son premier point de
+trace (Z_TRAVEL_MM, stylo leve), les points de trace, puis un point de
+remontee a Z_TRAVEL_MM. Comme le stylo se leve tout seul aux points a
+Z_TRAVEL_MM, un lot peut contenir PLUSIEURS formes (11.12.2026) : le
+remplissage s arrete des que la forme suivante ne tiendrait plus dans
+LOT_MAX_POINTS points (= les PR reserves au dessin sur le robot,
+PR[74..100]) ; une forme plus longue qu un lot entier est DECOUPEE en
+lots dont le premier point REPETE le dernier point trace : le stylo se
+re-pose exactement sur le trace, sans aucun trou. Le programme TP
+(karel/MAIN) charge un lot par CALL RECV_PATH et le trace d une seule
+trajectoire continue : moins de lots = moins d appels RECV_PATH (FTP),
+donc un dessin nettement plus rapide.
 """
 import shutil
 from pathlib import Path
@@ -45,28 +48,45 @@ def _fmt(pt):
 
 
 def lots_for(trajs):
-    """Chaque trajectoire -> lots autonomes : approche + trace + remontee.
+    """Regroupe les formes en lots d au plus LOT_MAX_POINTS points.
 
-    Un lot tient dans LOT_MAX_POINTS points (nb de PR du dessin).
-    Une trajectoire plus longue est DECOUPEE : le lot suivant REPART du
-    dernier point trace (point de raccord repete), donc sans trou.
+    Le stylo se leve tout seul aux points a Z_TRAVEL_MM : un lot peut
+    donc contenir PLUSIEURS formes. Chaque forme tient entierement dans
+    un lot (approche au-dessus de son 1er point + trace + remontee) ;
+    le remplissage s arrete avant une forme qui ne rentrait plus. Une
+    forme plus longue qu un lot entier est DECOUPEE : le lot suivant
+    REPETE son dernier point trace (raccord, sans trou).
     """
     lot_max = max(int(config.LOT_MAX_POINTS), 3)
-    trace_max = lot_max - 2          # moins l'approche et la remontee
-    lots = []
+    lots, lot = [], []
+
+    def _haut(pt):
+        haut = dict(pt)
+        haut["z"] = config.Z_TRAVEL_MM
+        return haut
+
     for traj in trajs:
         trace = list(traj["points"])
         if not trace:
             continue
-        start = 0
-        while True:
-            bout = trace[start:start + trace_max]
-            haut_debut = dict(bout[0]); haut_debut["z"] = config.Z_TRAVEL_MM
-            haut_fin = dict(bout[-1]); haut_fin["z"] = config.Z_TRAVEL_MM
-            lots.append([haut_debut] + bout + [haut_fin])
-            if start + trace_max >= len(trace):
-                break
-            start += trace_max - 1   # le prochain lot repart du meme point
+        debut = 0
+        while debut < len(trace):
+            fin = min(debut + lot_max - 2, len(trace))
+            forme = list(trace[debut:fin])
+            if debut == 0:
+                forme = [_haut(trace[0])] + forme
+            if fin >= len(trace):
+                forme = forme + [_haut(trace[-1])]
+            # la forme ne rentre pas dans la place restante ? lot suivant
+            if lot and len(lot) + len(forme) > lot_max:
+                if lot[-1]["z"] != config.Z_TRAVEL_MM and len(lot) < lot_max:
+                    lot.append(_haut(lot[-1]))   # remontee avant fermeture
+                lots.append(lot)
+                lot = []
+            lot.extend(forme)
+            debut = fin if fin >= len(trace) else fin - 1   # raccord repete
+    if lot:
+        lots.append(lot)
     return lots
 
 
@@ -100,6 +120,7 @@ def _depose_ftp(chemin):
             except ftplib.error_perm:
                 continue             # compte deja a la racine ? on tente tel quel
         with open(chemin, "rb") as f:
+
             ftp.storbinary("STOR " + config.DESSIN_FILE, f)
     finally:
         ftp.quit()
