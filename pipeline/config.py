@@ -66,7 +66,7 @@ CORNER_MIN_DEG = float(os.environ.get("CORNER_MIN_DEG", "35.0"))  # deviation mi
 LINE_TOL_PX = float(os.environ.get("LINE_TOL_PX", "1.5"))        # tolerance d'alignement (px)
 ARC_TOL_PX = float(os.environ.get("ARC_TOL_PX", "2.0"))          # tolerance arc / cercle (px)
 ARC_CHORD_MM = float(os.environ.get("ARC_CHORD_MM", "0.5"))     # fleche max arc/polygone (mm) : ecart du point au cercle vrai (0.3 = plus fin, plus de points)
-ARC_MAX_STEP_DEG = float(os.environ.get("ARC_MAX_STEP_DEG", "45"))  # pas angulaire max entre 2 points d'arc (degres ; 30 avant ; 45 = 9 points par cercle au lieu de 13)
+ARC_MAX_STEP_DEG = float(os.environ.get("ARC_MAX_STEP_DEG", "60"))  # pas angulaire max entre 2 points d'arc (degres ; 30/45 avant ; 60 = 7 points par cercle de 2.7 mm au lieu de 9, fleche 0.37 mm invisible au feutre)
 # Contours LIBRES (ni ligne ni arc) : tolerance de simplification (px).
 # Avant : 2.0 px partages avec ARC_TOL_PX ; 1.5 px = 0.30 mm, contour
 # plus fin. Plus petit = plus precis mais plus de points.

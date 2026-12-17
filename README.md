@@ -150,7 +150,7 @@ s sur ce contrôleur**, cf. « Réseau de la cellule ») |
 | `LINE_TOL_PX` | 1.5 | tolérance d'alignement d'une ligne (px) |
 | `ARC_TOL_PX` | 2.0 | tolérance d'ajustement d'un arc ou cercle (px) |
 | `ARC_CHORD_MM` | 0.5 | flèche max entre un point d'arc et le cercle vrai (mm ; 0.3 = plus fin, plus de points) |
-| `ARC_MAX_STEP_DEG` | 45 | pas angulaire max entre deux points d'arc (degrés ; 30 avant) |
+| `ARC_MAX_STEP_DEG` | 60 | pas angulaire max entre deux points d'arc (degrés ; 30/45 avant ; borné aussi par la flèche `ARC_CHORD_MM`) |
 | `FREE_TOL_PX` | 1.5 | tolérance des contours libres, ni ligne ni arc (px ; avant 2.0 partagé avec `ARC_TOL_PX`) |
 | `MIN_SEG_MM` | 0.5 | nettoyage final : un point plus proche que ça du précédent saute (mm) |
 | `LINE_TOL_MM` | 0.25 | nettoyage final : suite de points alignés à ça près → segment 2 points (mm) |
