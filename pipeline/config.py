@@ -98,7 +98,8 @@ SQUELETTE_MIN_PART_PCT = float(os.environ.get("SQUELETTE_MIN_PART_PCT", "60"))
 # deplacement stylo leve depuis la fin de la precedente. 1 = dessiner
 # toujours la forme la plus PROCHE (retournement des formes ouvertes,
 # cercles demarres au point le plus proche) : -82 % de trajet en l air
-# sur l icone testee (2420 -> 434 mm). 0 = ordre d extraction.
+# sur l icone testee (2420 -> 434 mm), puis 2-opt + re-axage des
+# contours fermes (17.12) : 295 mm (-29 % de plus). 0 = ordre d extraction.
 TRAJ_NEAREST = os.environ.get("TRAJ_NEAREST", "1") == "1"
 SQUELETTE_ELAGUE_PX = float(os.environ.get("SQUELETTE_ELAGUE_PX", "4.0"))      # epines supprimees du squelette (px)
 SQUELETTE_JONCTION_PX = float(os.environ.get("SQUELETTE_JONCTION_PX", "8.0"))  # rayon de regroupement des croisements (px)

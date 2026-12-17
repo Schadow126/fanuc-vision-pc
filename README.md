@@ -158,7 +158,7 @@ s sur ce contrôleur**, cf. « Réseau de la cellule ») |
 | `BW_MEDIAN_PX` | 3 | nettoyage des pixels isolés après le seuillage (0 = désactivé) |
 | `SQUELETTE_MAX_PX` | 6.0 | demi-épaisseur max d'une composante « dessin au trait » (0 = désactivé) |
 | `SQUELETTE_MIN_PART_PCT` | 60 | part minimale d'encre fine (≤ `SQUELETTE_MAX_PX`) pour passer en squelette quand la composante contient aussi du trait épais (0 = règle historique tout-ou-rien) |
-| `TRAJ_NEAREST` | 1 | ordonnance « plus proche d'abord » des trajectoires : retournement des formes ouvertes, cercles démarrés au point le plus proche (-82 % de trajet stylo levé sur l'icône testée ; 0 = ordre d'extraction) |
+| `TRAJ_NEAREST` | 1 | ordonnance des trajectoires : « plus proche d'abord » (retournement des formes ouvertes, cercles démarrés au point le plus proche, -82 % de trajet stylo levé), puis 2-opt (inversions de blocs) + ré-axage des cercles (-29 % supplémentaires : 414 → 295 mm sur l'icône testée ; 0 = ordre d'extraction) |
 | `SQUELETTE_ELAGUE_PX` | 4.0 | épines supprimées du squelette (px) |
 | `SQUELETTE_JONCTION_PX` | 8.0 | rayon de regroupement des croisements (px) |
 | `SQUELETTE_VIRAGE_DEG` | 35.0 | virage max pour fusionner deux traits alignés (deg) |
